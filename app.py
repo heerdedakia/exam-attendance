@@ -150,6 +150,14 @@ def inject_globals():
         'get_ist_now': get_ist_now
     }
 
+@app.after_request
+def add_no_cache_headers(response):
+    if not request.path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+    return response
+
 # Initialize and seed database on startup safely
 try:
     init_db()
@@ -1965,8 +1973,8 @@ def admin_session_create():
     cursor.execute('INSERT OR IGNORE INTO booklet_registry (barcode_value, exam_id, batch_number, status) VALUES (?, 1, ?, \'AVAILABLE\')',
                    (qp_code, f"BATCH-{course_code}"))
 
-    save_backup_sessions(cursor)
     conn.commit()
+    save_backup_sessions(cursor)
     conn.close()
 
     flash(f"Examination session for {course_code} ({room_number}) scheduled for {exam_date} ({start_time} - {end_time}).", 'success')
