@@ -409,6 +409,9 @@
                                         <button class="btn btn-outline-secondary btn-sm px-2 py-1" title="Correct / Redo Attendance" onclick="event.stopPropagation(); triggerRedoFor('{{ s.usn }}')">
                                             <i class="fa-solid fa-rotate-left"></i>
                                         </button>
+                                        <button class="btn btn-outline-danger btn-sm px-2 py-1" title="Remove Student from Session" onclick='event.stopPropagation(); deleteRosterStudent({{ s.usn|tojson }}, {{ s.student_name|tojson }})'>
+                                            <i class="fa-solid fa-trash-can"></i>
+                                        </button>
                                     </div>
                                     {% endif %}
                                 {% else %}
@@ -1799,6 +1802,45 @@
         })
         .finally(() => {
             btn.disabled = false;
+        });
+    }
+
+    function deleteRosterStudent(usn, studentName) {
+        Swal.fire({
+            title: 'Remove Student from Hall?',
+            text: `Remove ${studentName} (${usn}) from this examination hall roster?`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Yes, Remove Student'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                fetch('/api/session/delete_student', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ session_id: SESSION_ID, usn: usn })
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Student Removed',
+                            text: data.message,
+                            timer: 1300,
+                            showConfirmButton: false
+                        }).then(() => {
+                            location.reload();
+                        });
+                    } else {
+                        Swal.fire('Error', data.message || 'Could not remove student.', 'error');
+                    }
+                })
+                .catch(() => {
+                    Swal.fire('Network Error', 'Failed to communicate with server.', 'error');
+                });
+            }
         });
     }
 </script>

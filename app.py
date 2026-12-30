@@ -2347,6 +2347,58 @@ def api_session_add_student():
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+@app.route('/api/session/delete_student', methods=['POST'])
+@login_required
+def api_session_delete_student():
+    """
+    Removes a student from an active/unlocked examination session roster and releases any assigned booklet.
+    """
+    data = request.get_json() or {}
+    session_id = data.get('session_id')
+    usn = (data.get('usn') or '').strip().upper()
+
+    if not session_id or not usn:
+        return jsonify({'success': False, 'message': 'Session ID and USN are required.'}), 400
+
+    if not check_session_access(session_id):
+        return jsonify({'success': False, 'message': 'Not authorized for this examination session.'}), 403
+
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('SELECT status FROM exam_sessions WHERE id = ?', (session_id,))
+        s_row = cursor.fetchone()
+        if not s_row:
+            return jsonify({'success': False, 'message': 'Exam session not found.'}), 404
+
+        if s_row['status'] in ('LOCKED', 'SUBMITTED'):
+            return jsonify({'success': False, 'message': 'This session is locked. Cannot remove students after final submission.'}), 403
+
+        cursor.execute('SELECT id, student_name, qp_barcode FROM students WHERE session_id = ? AND usn = ?', (session_id, usn))
+        st = cursor.fetchone()
+        if not st:
+            return jsonify({'success': False, 'message': f'Student {usn} is not in this session roster.'}), 404
+
+        if st['qp_barcode']:
+            cursor.execute('''
+                UPDATE booklet_registry
+                SET status = 'AVAILABLE', assigned_session_id = NULL, assigned_usn = NULL, assigned_at = NULL
+                WHERE barcode_value = ? AND assigned_session_id = ?
+            ''', (st['qp_barcode'], session_id))
+
+        cursor.execute('DELETE FROM students WHERE id = ?', (st['id'],))
+        conn.commit()
+        save_backup_sessions(cursor)
+        conn.commit()
+
+        return jsonify({'success': True, 'message': f"Removed {st['student_name']} ({usn}) from this hall roster."})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'success': False, 'message': f'Error removing student: {str(e)}'}), 500
+    finally:
+        conn.close()
+
+
 @app.route('/api/session/bulk_add_students', methods=['POST'])
 @login_required
 def api_session_bulk_add_students():
