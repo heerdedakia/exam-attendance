@@ -93,6 +93,7 @@
                             <th>Semester</th>
                             <th>Email / Contact</th>
                             <th>Registered At</th>
+                            <th class="text-end pe-3">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -104,10 +105,16 @@
                             <td class="font-monospace">Sem {{ s.semester or 8 }}</td>
                             <td class="text-muted fs-7">{{ s.email or '-' }}</td>
                             <td class="text-muted fs-7">{{ s.created_at[:10] if s.created_at else '-' }}</td>
+                            <td class="text-end pe-3">
+                                <button type="button" class="btn btn-outline-danger btn-sm" title="Delete Student from Master Roster"
+                                        onclick='confirmDeleteStudent({{ s.id }}, {{ s.usn|tojson }}, {{ s.student_name|tojson }})'>
+                                    <i class="fa-solid fa-trash-can"></i>
+                                </button>
+                            </td>
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="6" class="text-center py-4 text-muted">No students in master catalog.</td>
+                            <td colspan="7" class="text-center py-4 text-muted">No students in master catalog.</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -266,4 +273,46 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function confirmDeleteStudent(studentId, usn, studentName) {
+    Swal.fire({
+        title: 'Delete Student?',
+        text: `Are you sure you want to remove ${studentName} (${usn}) from the Master Student Roster?`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Yes, Delete Student'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            fetch(`/admin/students/${studentId}/delete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Student Removed',
+                        text: data.message,
+                        timer: 1400,
+                        showConfirmButton: false
+                    }).then(() => {
+                        window.location.reload();
+                    });
+                } else {
+                    Swal.fire('Error', data.message || 'Could not remove student.', 'error');
+                }
+            })
+            .catch(() => {
+                Swal.fire('Network Error', 'Failed to communicate with server.', 'error');
+            });
+        }
+    });
+}
+</script>
 {% endblock %}

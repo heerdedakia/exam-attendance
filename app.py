@@ -2106,6 +2106,44 @@ def admin_students_list():
     return render_template('admin/admin_students.html', students=students, sessions=sessions, departments=departments, import_result=None)
 
 
+@app.route('/admin/students/<int:student_id>/delete', methods=['POST'])
+@admin_required
+def admin_students_delete(student_id):
+    """
+    Administrator-only: Delete a student from the master student roster.
+    """
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('SELECT id, usn, student_name FROM students_master WHERE id = ?', (student_id,))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            if request.is_json:
+                return jsonify({'success': False, 'message': 'Student record not found.'}), 404
+            flash('Student record not found.', 'warning')
+            return redirect(url_for('admin_students_list'))
+
+        usn = row['usn']
+        name = row['student_name']
+        cursor.execute('UPDATE students SET student_master_id = NULL WHERE student_master_id = ?', (student_id,))
+        cursor.execute('DELETE FROM students_master WHERE id = ?', (student_id,))
+        conn.commit()
+
+        if request.is_json:
+            return jsonify({'success': True, 'message': f"Student '{name}' ({usn}) removed from Master Student Roster."})
+        flash(f"Student '{name}' ({usn}) removed from Master Student Roster.", 'success')
+        return redirect(url_for('admin_students_list'))
+    except Exception as e:
+        conn.rollback()
+        if request.is_json:
+            return jsonify({'success': False, 'message': f"Error deleting student: {str(e)}"}), 500
+        flash(f"Error deleting student: {str(e)}", 'danger')
+        return redirect(url_for('admin_students_list'))
+    finally:
+        conn.close()
+
+
 @app.route('/admin/students/create', methods=['POST'])
 @admin_required
 def admin_students_create():
