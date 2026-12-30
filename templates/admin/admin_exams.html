@@ -109,7 +109,7 @@
                 <h6 class="modal-title fw-bold">Schedule Examination Session</h6>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <form method="POST" action="/admin/exams/create_session">
+            <form method="POST" action="/admin/exams/create_session" onsubmit="return validateTeacherRoomAssignment(event, this)">
                 <div class="modal-body p-4">
                     <div class="mb-3">
                         <label class="form-label fs-7 fw-bold text-muted text-uppercase">Course / Subject Code <span class="text-danger">*</span></label>
@@ -165,7 +165,9 @@
                         <label class="form-label fs-7 fw-bold text-muted text-uppercase">Assigned Teacher / Invigilator <span class="text-danger">*</span></label>
                         <select class="form-select" name="teacher_user_id" required>
                             {% for t in teachers %}
-                            <option value="{{ t.id }}">{{ t.full_name }} ({{ t.username }})</option>
+                            <option value="{{ t.id }}" data-assigned-room="{{ t.assigned_room or '' }}">
+                                {{ t.full_name }} ({{ t.username }}){% if t.assigned_room %} — Assigned: {{ t.assigned_room }}{% endif %}
+                            </option>
                             {% endfor %}
                         </select>
                     </div>
@@ -183,6 +185,25 @@
 
 {% block scripts %}
 <script>
+function validateTeacherRoomAssignment(e, form) {
+    const sel = form.querySelector('select[name="teacher_user_id"]');
+    const roomInput = form.querySelector('input[name="room_number"]');
+    if (!sel || !roomInput) return true;
+    const opt = sel.options[sel.selectedIndex];
+    const assignedRoom = (opt?.getAttribute('data-assigned-room') || '').trim();
+    const targetRoom = roomInput.value.trim();
+    if (assignedRoom && targetRoom && assignedRoom.toLowerCase() !== targetRoom.toLowerCase()) {
+        e.preventDefault();
+        Swal.fire({
+            icon: 'error',
+            title: 'Teacher Already Assigned',
+            text: `This teacher is already assigned to ${assignedRoom}. A teacher assigned to one classroom cannot be assigned to another classroom (${targetRoom}).`
+        });
+        return false;
+    }
+    return true;
+}
+
 function confirmDeleteExam(sessionId, courseCode, roomNumber) {
     Swal.fire({
         title: 'Remove Scheduled Exam?',

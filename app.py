@@ -227,6 +227,79 @@ def check_session_access(session_id):
     return check_department_access(row['department_id'])
 
 
+def get_teacher_assigned_classroom_map(cursor):
+    """
+    Returns a mapping of active/upcoming assigned classrooms keyed by user_id and lowercase username.
+    """
+    cursor.execute('''
+        SELECT id, classroom_id, room_number, course_code, exam_date, start_time, end_time, exam_session, status,
+               invigilator_user_id, invigilator_id
+        FROM exam_sessions
+        WHERE status NOT IN ('LOCKED', 'SUBMITTED')
+        ORDER BY id DESC
+    ''')
+    by_user_id = {}
+    by_username = {}
+    for row in cursor.fetchall():
+        row_d = dict(row)
+        tw = get_session_window_status(row_d)
+        if tw.get('status') in ('ACTIVE', 'UPCOMING'):
+            uid = row_d.get('invigilator_user_id')
+            uname = (row_d.get('invigilator_id') or '').strip().lower()
+            info = {
+                'room_number': row_d.get('room_number'),
+                'classroom_id': row_d.get('classroom_id'),
+                'course_code': row_d.get('course_code'),
+                'exam_date': row_d.get('exam_date')
+            }
+            if uid and uid not in by_user_id:
+                by_user_id[uid] = info
+            if uname and uname not in by_username:
+                by_username[uname] = info
+    return by_user_id, by_username
+
+
+def find_teacher_classroom_conflict(cursor, teacher_user_id, teacher_username, target_classroom_id, target_room_number, exclude_session_id=None):
+    """
+    Enforces the 1-teacher-to-1-classroom rule: if the teacher is already assigned
+    to an ACTIVE or UPCOMING session in a different classroom, returns that conflicting session dict.
+    """
+    uname = (teacher_username or '').strip().lower()
+    if not teacher_user_id and not uname:
+        return None
+
+    query = '''
+        SELECT * FROM exam_sessions
+        WHERE status NOT IN ('LOCKED', 'SUBMITTED')
+          AND (
+              (? IS NOT NULL AND invigilator_user_id = ?)
+              OR (? != '' AND LOWER(invigilator_id) = ?)
+          )
+    '''
+    params = [teacher_user_id, teacher_user_id, uname, uname]
+    if exclude_session_id is not None:
+        query += ' AND id != ?'
+        params.append(exclude_session_id)
+    query += ' ORDER BY id DESC'
+
+    cursor.execute(query, params)
+    norm_target_room = (target_room_number or '').strip().lower()
+
+    for row in cursor.fetchall():
+        row_d = dict(row)
+        tw = get_session_window_status(row_d)
+        if tw.get('status') not in ('ACTIVE', 'UPCOMING'):
+            continue
+
+        same_id = (target_classroom_id is not None and row_d.get('classroom_id') == target_classroom_id)
+        existing_room = (row_d.get('room_number') or '').strip().lower()
+        same_name = (norm_target_room != '' and existing_room == norm_target_room)
+
+        if not (same_id or same_name):
+            return row_d
+    return None
+
+
 def normalize_time_str(t_str, default="09:30"):
     """
     Normalizes time strings from form inputs, handling 24h ('14:00'),
@@ -837,6 +910,24 @@ def update_session_schedule(session_id):
     conn = get_db()
     cursor = conn.cursor()
     try:
+        if custom_room_number:
+            cursor.execute('SELECT invigilator_user_id, invigilator_id, invigilator_name, classroom_id, department_id FROM exam_sessions WHERE id = ?', (session_id,))
+            cur_sess = cursor.fetchone()
+            if cur_sess:
+                conflict = find_teacher_classroom_conflict(
+                    cursor,
+                    cur_sess['invigilator_user_id'],
+                    cur_sess['invigilator_id'],
+                    None,
+                    custom_room_number,
+                    exclude_session_id=session_id
+                )
+                if conflict:
+                    return jsonify({
+                        'success': False,
+                        'message': f"Cannot move session to {custom_room_number}: {cur_sess['invigilator_name']} is already assigned to {conflict['room_number']} ({conflict['course_code']} on {conflict['exam_date']}). A teacher assigned to one classroom cannot be assigned to another classroom."
+                    }), 409
+
         cursor.execute('''
             UPDATE exam_sessions
             SET course_code = ?, course_name = ?, exam_date = ?, start_time = ?, end_time = ?, exam_session = ?,
@@ -1902,6 +1993,10 @@ def admin_exams_list():
 
     cursor.execute("SELECT id, full_name, username FROM users WHERE role = 'TEACHER' AND is_active = 1")
     teachers = [dict(row) for row in cursor.fetchall()]
+    by_uid, by_uname = get_teacher_assigned_classroom_map(cursor)
+    for t in teachers:
+        info = by_uid.get(t['id']) or by_uname.get((t['username'] or '').lower())
+        t['assigned_room'] = info['room_number'] if info else ''
 
     conn.close()
 
@@ -1935,31 +2030,61 @@ def admin_session_create():
     conn = get_db()
     cursor = conn.cursor()
 
+    cursor.execute('SELECT id, full_name, username FROM users WHERE id = ?', (teacher_user_id,))
+    t_row = cursor.fetchone()
+    invigilator_name = t_row['full_name'] if t_row else 'Invigilator'
+    invigilator_id = t_row['username'] if t_row else 'INV'
+
+    resolved_classroom_id = classroom_id
+    resolved_room_number = room_number_input or "CS101"
+    needs_create_room = False
+
     if room_number_input:
         cursor.execute('SELECT id, room_number FROM classrooms WHERE department_id = ? AND LOWER(room_number) = LOWER(?)', (department_id, room_number_input))
         found_r = cursor.fetchone()
         if found_r:
-            classroom_id = found_r['id']
-            room_number = found_r['room_number']
+            resolved_classroom_id = found_r['id']
+            resolved_room_number = found_r['room_number']
         else:
-            cursor.execute('INSERT INTO classrooms (department_id, room_number, building, capacity) VALUES (?, ?, ?, 40)',
-                           (department_id, room_number_input, 'Academic Block'))
-            classroom_id = cursor.lastrowid
-            room_number = room_number_input
+            resolved_classroom_id = None
+            resolved_room_number = room_number_input
+            needs_create_room = True
     elif classroom_id:
         cursor.execute('SELECT room_number FROM classrooms WHERE id = ?', (classroom_id,))
         room_row = cursor.fetchone()
-        room_number = room_row['room_number'] if room_row else f"Room {classroom_id}"
+        resolved_room_number = room_row['room_number'] if room_row else f"Room {classroom_id}"
     else:
-        room_number = "CS101"
-        cursor.execute('INSERT INTO classrooms (department_id, room_number, building, capacity) VALUES (?, ?, ?, 40)',
-                       (department_id or 1, room_number, 'Academic Block'))
-        classroom_id = cursor.lastrowid
+        resolved_classroom_id = None
+        needs_create_room = True
 
-    cursor.execute('SELECT full_name, username FROM users WHERE id = ?', (teacher_user_id,))
-    t_row = cursor.fetchone()
-    invigilator_name = t_row['full_name'] if t_row else 'Invigilator'
-    invigilator_id = t_row['username'] if t_row else 'INV'
+    # Enforce 1-teacher-to-1-classroom rule
+    conflict = find_teacher_classroom_conflict(
+        cursor,
+        teacher_user_id,
+        invigilator_id if t_row else '',
+        resolved_classroom_id,
+        resolved_room_number
+    )
+    if conflict:
+        conn.close()
+        msg = (
+            f"Assignment Blocked: {invigilator_name} ({invigilator_id}) is already assigned to "
+            f"{conflict['room_number']} ({conflict['course_code']} on {conflict['exam_date']}). "
+            f"If a teacher is assigned to one classroom, they cannot be assigned to another classroom."
+        )
+        if request.is_json:
+            return jsonify({'success': False, 'message': msg}), 409
+        flash(msg, 'danger')
+        return redirect(request.referrer or url_for('all_exams_schedule'))
+
+    if needs_create_room:
+        cursor.execute('INSERT INTO classrooms (department_id, room_number, building, capacity) VALUES (?, ?, ?, 40)',
+                       (department_id or 1, resolved_room_number, 'Academic Block'))
+        classroom_id = cursor.lastrowid
+        room_number = resolved_room_number
+    else:
+        classroom_id = resolved_classroom_id
+        room_number = resolved_room_number
 
     cursor.execute('''
         INSERT INTO exam_sessions (
@@ -2023,6 +2148,10 @@ def all_exams_schedule():
 
     cursor.execute("SELECT id, full_name, username FROM users WHERE role = 'TEACHER' AND is_active = 1")
     teachers = [dict(row) for row in cursor.fetchall()]
+    by_uid, by_uname = get_teacher_assigned_classroom_map(cursor)
+    for t in teachers:
+        info = by_uid.get(t['id']) or by_uname.get((t['username'] or '').lower())
+        t['assigned_room'] = info['room_number'] if info else ''
 
     conn.close()
     today_str = get_ist_now().strftime("%Y-%m-%d")
