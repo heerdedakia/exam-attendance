@@ -2281,6 +2281,35 @@ def admin_students_delete(student_id):
         conn.close()
 
 
+@app.route('/admin/students/delete_all', methods=['POST'])
+@admin_required
+def admin_students_delete_all():
+    """
+    Administrator-only: Delete all students from the master student roster.
+    """
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('SELECT COUNT(*) FROM students_master')
+        count = cursor.fetchone()[0]
+        cursor.execute('UPDATE students SET student_master_id = NULL WHERE student_master_id IS NOT NULL')
+        cursor.execute('DELETE FROM students_master')
+        conn.commit()
+        msg = f"Removed all {count} student(s) from the Master Student Roster."
+        if request.is_json:
+            return jsonify({'success': True, 'deleted_count': count, 'message': msg})
+        flash(msg, 'success')
+        return redirect(url_for('admin_students_list'))
+    except Exception as e:
+        conn.rollback()
+        if request.is_json:
+            return jsonify({'success': False, 'message': f"Error deleting all students: {str(e)}"}), 500
+        flash(f"Error deleting all students: {str(e)}", 'danger')
+        return redirect(url_for('admin_students_list'))
+    finally:
+        conn.close()
+
+
 @app.route('/admin/students/create', methods=['POST'])
 @admin_required
 def admin_students_create():
@@ -2524,6 +2553,52 @@ def api_session_delete_student():
     except Exception as e:
         conn.rollback()
         return jsonify({'success': False, 'message': f'Error removing student: {str(e)}'}), 500
+    finally:
+        conn.close()
+
+
+@app.route('/api/session/delete_all_students', methods=['POST'])
+@login_required
+def api_session_delete_all_students():
+    """
+    Removes all students from an active/unlocked examination session roster and releases assigned booklets.
+    """
+    data = request.get_json() or {}
+    session_id = data.get('session_id')
+    if not session_id:
+        return jsonify({'success': False, 'message': 'Session ID is required.'}), 400
+
+    if not check_session_access(session_id):
+        return jsonify({'success': False, 'message': 'Not authorized for this examination session.'}), 403
+
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('SELECT status FROM exam_sessions WHERE id = ?', (session_id,))
+        s_row = cursor.fetchone()
+        if not s_row:
+            return jsonify({'success': False, 'message': 'Exam session not found.'}), 404
+
+        if s_row['status'] in ('LOCKED', 'SUBMITTED'):
+            return jsonify({'success': False, 'message': 'This session is locked. Cannot remove students after final submission.'}), 403
+
+        cursor.execute('SELECT COUNT(*) FROM students WHERE session_id = ?', (session_id,))
+        count = cursor.fetchone()[0]
+
+        cursor.execute('''
+            UPDATE booklet_registry
+            SET status = 'AVAILABLE', assigned_session_id = NULL, assigned_usn = NULL, assigned_at = NULL
+            WHERE assigned_session_id = ?
+        ''', (session_id,))
+        cursor.execute('DELETE FROM students WHERE session_id = ?', (session_id,))
+        conn.commit()
+        save_backup_sessions(cursor)
+        conn.commit()
+
+        return jsonify({'success': True, 'deleted_count': count, 'message': f"Removed all {count} candidate(s) from this hall roster."})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'success': False, 'message': f'Error removing all students: {str(e)}'}), 500
     finally:
         conn.close()
 

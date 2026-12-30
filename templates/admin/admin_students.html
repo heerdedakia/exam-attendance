@@ -35,6 +35,11 @@
                     <a href="/admin/students/sample_csv" class="btn btn-outline-dark btn-sm">
                         <i class="fa-solid fa-download me-1"></i> Sample CSV
                     </a>
+                    {% if students|length > 0 %}
+                    <button class="btn btn-outline-danger btn-sm px-3 fw-semibold" onclick="confirmDeleteAllStudents()">
+                        <i class="fa-solid fa-trash-can me-1"></i> Delete All
+                    </button>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -306,6 +311,43 @@ function confirmDeleteStudent(studentId, usn, studentName) {
                     });
                 } else {
                     Swal.fire('Error', data.message || 'Could not remove student.', 'error');
+                }
+            })
+            .catch(() => {
+                Swal.fire('Network Error', 'Failed to communicate with server.', 'error');
+            });
+        }
+    });
+}
+function confirmDeleteAllStudents() {
+    Swal.fire({
+        title: 'Delete ALL Students?',
+        text: 'Are you sure you want to remove EVERY student from the Master Student Directory? This cannot be undone.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Yes, Delete All'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            fetch('/admin/students/delete_all', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'All Students Deleted',
+                        text: data.message,
+                        timer: 1400,
+                        showConfirmButton: false
+                    }).then(() => {
+                        window.location.reload();
+                    });
+                } else {
+                    Swal.fire('Error', data.message || 'Could not delete all students.', 'error');
                 }
             })
             .catch(() => {

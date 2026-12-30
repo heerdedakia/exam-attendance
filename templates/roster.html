@@ -120,6 +120,11 @@
                         <button class="btn btn-outline-secondary btn-sm px-2 fw-semibold" onclick="openBulkAddCandidateModal()">
                             <i class="fa-solid fa-paste me-1"></i> Paste Students
                         </button>
+                        {% if stats.total > 0 %}
+                        <button class="btn btn-outline-danger btn-sm px-2 fw-semibold" onclick="deleteAllRosterStudents()">
+                            <i class="fa-solid fa-trash-can me-1"></i> Delete All
+                        </button>
+                        {% endif %}
                         <a href="/sessions/{{ session_data.id }}/review" class="btn btn-primary btn-sm px-3 fw-semibold">
                             <i class="fa-solid fa-clipboard-check me-1"></i> Review & Submit Attendance
                         </a>
@@ -1835,6 +1840,44 @@
                         });
                     } else {
                         Swal.fire('Error', data.message || 'Could not remove student.', 'error');
+                    }
+                })
+                .catch(() => {
+                    Swal.fire('Network Error', 'Failed to communicate with server.', 'error');
+                });
+            }
+        });
+    }
+    function deleteAllRosterStudents() {
+        Swal.fire({
+            title: 'Delete All Students in Hall?',
+            text: 'Are you sure you want to remove ALL candidates from this examination hall roster? Assigned booklets will be freed.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Yes, Delete All'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                fetch('/api/session/delete_all_students', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ session_id: SESSION_ID })
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'All Students Removed',
+                            text: data.message,
+                            timer: 1300,
+                            showConfirmButton: false
+                        }).then(() => {
+                            location.reload();
+                        });
+                    } else {
+                        Swal.fire('Error', data.message || 'Could not remove all students.', 'error');
                     }
                 })
                 .catch(() => {
